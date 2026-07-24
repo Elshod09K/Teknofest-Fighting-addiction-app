@@ -1,0 +1,136 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAnonymous() {
+      return isAuthenticated() && request.auth.token.firebase.sign_in_provider == 'anonymous';
+    }
+
+    function hasValidEmail() {
+      return isAuthenticated() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && request.auth.token.admin == true;
+    }
+
+    // User profiles - users can only read/write their own
+    match /users/{userId} {
+      allow read, write: if isOwner(userId);
+      allow read: if isAdmin();
+
+      // Subcollections
+      match /interventions/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /dailyCheckIns/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /circleMemberships/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /badges/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+    }
+
+    // Risk profiles - users can only read/write their own
+    match /riskProfiles/{userId} {
+      allow read, write: if isOwner(userId);
+      allow read: if isAdmin();
+    }
+
+    // Interventions - public read for published, admin write
+    match /interventions/{interventionId} {
+      allow read: if resource.data.published == true || isAdmin();
+      allow write: if isAdmin();
+
+      // Subcollection for user progress
+      match /progress/{progressId} {
+        allow read, write: if isAuthenticated();
+      }
+    }
+
+    // Intervention progress - users can read/write their own
+    match /interventionProgress/{progressId} {
+      allow read, write: if isAuthenticated() && request.auth.uid == resource.data.userId;
+      allow read, write: if isAdmin();
+    }
+
+    // Daily check-ins - users can read/write their own
+    match /dailyCheckIns/{checkInId} {
+      allow read, write: if isAuthenticated() && request.auth.uid == resource.data.userId;
+      allow read: if isAdmin();
+    }
+
+    // Circles - public read for open circles, members can read/write
+    match /circles/{circleId} {
+      allow read: if resource.data.type == 'open' || isAdmin();
+      allow read: if isAuthenticated() && request.auth.uid in resource.data.memberIds;
+      allow create: if isAuthenticated() && request.auth.uid == request.resource.data.createdBy;
+      allow update: if isAuthenticated() && (request.auth.uid in resource.data.moderatorIds || request.auth.uid == resource.data.createdBy);
+      allow delete: if isAuthenticated() && (request.auth.uid == resource.data.createdBy || isAdmin());
+
+      // Circle posts
+      match /posts/{postId} {
+        allow read: if isAuthenticated() && (request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)).data.memberIds);
+        allow create: if isAuthenticated() && request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)).data.memberIds;
+        allow update, delete: if isAuthenticated() && (request.auth.uid == resource.data.authorId || request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)).data.moderatorIds);
+      }
+
+      // Circle memberships
+      match /memberships/{membershipId} {
+        allow read: if isAuthenticated() && (request.auth.uid == resource.data.userId || request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)).data.memberIds);
+        allow create: if isAuthenticated() && request.auth.uid == request.resource.data.userId;
+        allow update: if isAuthenticated() && (request.auth.uid == resource.data.userId || request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)).data.moderatorIds);
+        allow delete: if isAuthenticated() && (request.auth.uid == resource.data.userId || request.auth.uid in get(/databases/$(database)/documents/circles/$(circleId)).data.moderatorIds || isAdmin());
+      }
+    }
+
+    // YEDAM Centers - public read
+    match /yedamCenters/{centerId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Crisis resources - public read
+    match /crisisResources/{resourceId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Badges - public read
+    match /badges/{badgeId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Analytics - write only (no read for users)
+    match /analytics/{eventId} {
+      allow create: if isAuthenticated();
+      allow read: if isAdmin();
+    }
+
+    // ML Models - public read for active model
+    match /mlModels/{modelId} {
+      allow read: if resource.data.active == true || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // Deny all other access
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
